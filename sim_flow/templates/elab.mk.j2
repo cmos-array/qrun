@@ -1,0 +1,45 @@
+.PHONY: pre_elab_opts
+pre_elab_opts:
+{% for command in pre_commands %}
+	{{ command }}
+{% else %}
+	@true
+{% endfor %}
+
+{% for option in elab_options %}
+elab_opts += {{ option }}
+{% endfor %}
+{% for top in tops %}
+elab_opts += -top {{ top }}
+{% endfor %}
+elab_opts += -l {{ elab_log }}
+elab_opts += -o {{ simv_path }}
+
+{% if coverage_enabled %}
+{% for option in coverage_options %}
+cov_opts += {{ option }}
+{% endfor %}
+
+{% endif %}
+.PHONY: elab
+elab:
+{% if coverage_enabled %}
+	vcs ${elab_opts} ${cov_opts}
+{% else %}
+	vcs ${elab_opts}
+{% endif %}
+
+.PHONY: post_elab_opts
+post_elab_opts:
+{% for command in post_commands %}
+	{{ command }}
+{% else %}
+	@true
+{% endfor %}
+
+.PHONY: elab_chk
+elab_chk:
+	{{ check_command }}
+
+.PHONY: run
+run: pre_elab_opts elab post_elab_opts elab_chk

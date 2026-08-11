@@ -1,0 +1,32 @@
+.PHONY: {{ pre_target }}
+{{ pre_target }}:
+{% for command in pre_commands %}
+	{{ command }}
+{% else %}
+	@true
+{% endfor %}
+
+{% for option in compile_options %}
+com_opts += {{ option }}
+{% endfor %}
+com_opts += -l {{ compile_log }}
+com_opts += -work {{ library }}
+
+.PHONY: {{ compile_target }}
+{{ compile_target }}:
+	vlogan ${com_opts}
+
+.PHONY: {{ post_target }}
+{{ post_target }}:
+{% for command in post_commands %}
+	{{ command }}
+{% else %}
+	@true
+{% endfor %}
+
+.PHONY: {{ check_target }}
+{{ check_target }}:
+	{{ check_command }}
+
+.PHONY: run
+run: {{ pre_target }} {{ compile_target }} {{ post_target }} {{ check_target }}

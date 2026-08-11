@@ -1,0 +1,44 @@
+.PHONY: run_verdi
+run_verdi:
+	verdi -ssf {{ wave_path }} -dbdir {{ simv_daidir }} &
+
+.PHONY: pre_sim_opts
+pre_sim_opts:
+{% for command in pre_commands %}
+	{{ command }}
+{% else %}
+	@true
+{% endfor %}
+
+{% for option in sim_options %}
+sim_opts += {{ option }}
+{% endfor %}
+
+{% if coverage_enabled %}
+{% for option in coverage_options %}
+cov_opts += {{ option }}
+{% endfor %}
+
+{% endif %}
+.PHONY: sim
+sim:
+{% if coverage_enabled %}
+	{{ simv_path }} ${sim_opts} ${cov_opts}
+{% else %}
+	{{ simv_path }} ${sim_opts}
+{% endif %}
+
+.PHONY: post_sim_opts
+post_sim_opts:
+{% for command in post_commands %}
+	{{ command }}
+{% else %}
+	@true
+{% endfor %}
+
+.PHONY: sim_chk
+sim_chk:
+	{{ check_command }}
+
+.PHONY: run
+run: pre_sim_opts sim post_sim_opts sim_chk

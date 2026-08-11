@@ -1,9 +1,19 @@
-"""Pure renderers for VCS Makefiles, command files, and csh scripts."""
+"""Jinja2 Makefile rendering and pure text renderers for auxiliary files."""
 
 from __future__ import annotations
 
 import shlex
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
+
+from jinja2 import (
+    Environment,
+    FileSystemLoader,
+    StrictUndefined,
+    TemplateError,
+    TemplateNotFound,
+)
 
 try:
     from .config_model import (
@@ -31,6 +41,10 @@ except ImportError:  # pragma: no cover - direct script imports
     from errors import ConfigError
 
 
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+MAKEFILE_TEMPLATES = ("com.mk.j2", "elab.mk.j2", "sim.mk.j2")
+
+
 def _finish(lines: list[str]) -> str:
     text = "\n".join(lines).replace("\r\n", "\n").replace("\r", "\n")
     return text.rstrip("\n") + "\n"
@@ -40,22 +54,50 @@ def _quoted(value: str | Path) -> str:
     return shlex.quote(str(value))
 
 
-def _variable(lines: list[str], name: str, values: tuple[str, ...]) -> None:
-    for value in values:
-        lines.append(f"{name} += {value}")
+def create_template_environment(template_dir: Path | None = None) -> Environment:
+    """Create the deterministic strict environment used for every Makefile."""
+    directory = (template_dir or TEMPLATE_DIR).resolve(strict=False)
+    return Environment(
+        loader=FileSystemLoader(str(directory)),
+        undefined=StrictUndefined,
+        autoescape=False,
+        keep_trailing_newline=True,
+        newline_sequence="\n",
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
 
 
-def _recipe(lines: list[str], commands: tuple[str, ...]) -> None:
-    command_lines = [
-        line
-        for command in commands
-        for line in command.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        if line.strip()
-    ]
-    if not command_lines:
-        lines.append("\t@true")
-        return
-    lines.extend(f"\t{line}" for line in command_lines)
+def _template_path(name: str, template_dir: Path | None) -> Path:
+    return ((template_dir or TEMPLATE_DIR) / name).resolve(strict=False)
+
+
+def _render_template(
+    name: str,
+    context: Mapping[str, Any],
+    *,
+    template_dir: Path | None = None,
+) -> str:
+    environment = create_template_environment(template_dir)
+    path = _template_path(name, template_dir)
+    try:
+        template = environment.get_template(name)
+        return template.render(**context)
+    except (TemplateNotFound, TemplateError, OSError, UnicodeError) as exc:
+        raise ConfigError(f"cannot render Jinja2 template: {exc}", file=path) from exc
+
+
+def validate_makefile_templates(*, template_dir: Path | None = None) -> None:
+    """Load and parse every Makefile template before output publication."""
+    environment = create_template_environment(template_dir)
+    for name in MAKEFILE_TEMPLATES:
+        path = _template_path(name, template_dir)
+        try:
+            environment.get_template(name)
+        except (TemplateNotFound, TemplateError, OSError, UnicodeError) as exc:
+            raise ConfigError(
+                f"cannot load Jinja2 template: {exc}", file=path
+            ) from exc
 
 
 def _log_check_command(
@@ -73,51 +115,31 @@ def render_compile_makefile(
     language: str,
     mode_dir: Path,
     check_rule: Path,
+    template_dir: Path | None = None,
 ) -> str:
     """Render either the HDL or HVL vlogan Makefile."""
     if language not in {"hdl", "hvl"}:
         raise ValueError("language must be 'hdl' or 'hvl'")
     library = f"{language}_top_lib"
-    pre = getattr(policy, f"pre_{language}_com_opts")
-    options = getattr(policy, f"{language}_com_opts")
-    post = getattr(policy, f"post_{language}_com_opts")
     log = mode_dir / f"{library}.com.log"
-    check_log = mode_dir / f"{library}.com.chk.log"
-    pre_target = f"pre_{language}_com_opts"
-    com_target = f"{language}_com"
-    post_target = f"post_{language}_com_opts"
-    check_target = f"{language}_com_chk"
-
-    lines = [f".PHONY: {pre_target}", f"{pre_target}:"]
-    _recipe(lines, pre)
-    lines.append("")
-    _variable(lines, "com_opts", options)
-    lines.extend(
-        [
-            f"com_opts += -l {_quoted(log)}",
-            f"com_opts += -work {library}",
-            "",
-            f".PHONY: {com_target}",
-            f"{com_target}:",
-            "\tvlogan ${com_opts}",
-            "",
-            f".PHONY: {post_target}",
-            f"{post_target}:",
-        ]
-    )
-    _recipe(lines, post)
-    lines.extend(
-        [
-            "",
-            f".PHONY: {check_target}",
-            f"{check_target}:",
-            f"\t{_log_check_command(check_rule, log, check_log, 1)}",
-            "",
-            ".PHONY: run",
-            f"run: {pre_target} {com_target} {post_target} {check_target}",
-        ]
-    )
-    return _finish(lines)
+    context = {
+        "pre_target": f"pre_{language}_com_opts",
+        "compile_target": f"{language}_com",
+        "post_target": f"post_{language}_com_opts",
+        "check_target": f"{language}_com_chk",
+        "pre_commands": getattr(policy, f"pre_{language}_com_opts"),
+        "compile_options": getattr(policy, f"{language}_com_opts"),
+        "post_commands": getattr(policy, f"post_{language}_com_opts"),
+        "compile_log": _quoted(log),
+        "library": library,
+        "check_command": _log_check_command(
+            check_rule,
+            log,
+            mode_dir / f"{library}.com.chk.log",
+            1,
+        ),
+    }
+    return _render_template("com.mk.j2", context, template_dir=template_dir)
 
 
 def render_synopsys_setup() -> str:
@@ -133,7 +155,7 @@ def render_synopsys_setup() -> str:
 
 def _coverage_options(
     policy: CoveragePolicy, *, output_dir: Path, case_id: str | None = None
-) -> list[str]:
+) -> tuple[str, ...]:
     options = [*policy.cov_opts, *policy.cov_hier]
     options.extend(
         [
@@ -143,57 +165,37 @@ def _coverage_options(
     )
     if case_id is not None:
         options.append(f"-cm_test {case_id}")
-    return options
+    return tuple(options)
 
 
 def render_elab_makefile(
     policy: ElabPolicy,
-    coverage: CoveragePolicy,
+    coverage: CoveragePolicy | None,
     *,
     mode_dir: Path,
     check_rule: Path,
+    template_dir: Path | None = None,
 ) -> str:
     log = mode_dir / "elab.log"
-    check_log = mode_dir / "elab.chk.log"
-    lines = [".PHONY: pre_elab_opts", "pre_elab_opts:"]
-    _recipe(lines, policy.pre_elab_opts)
-    lines.append("")
-    _variable(lines, "elab_opts", policy.elab_opts)
-    for top in policy.tops:
-        lines.append(f"elab_opts += -top {top}")
-    lines.extend(
-        [
-            f"elab_opts += -l {_quoted(log)}",
-            f"elab_opts += -o {_quoted(mode_dir / 'simv')}",
-            "",
-        ]
-    )
-    for option in _coverage_options(coverage, output_dir=mode_dir):
-        lines.append(f"cov_opts += {option}")
-    lines.extend(
-        [
-            "",
-            ".PHONY: elab",
-            "elab:",
-            "\tvcs ${elab_opts} ${cov_opts}",
-            "",
-            ".PHONY: post_elab_opts",
-            "post_elab_opts:",
-        ]
-    )
-    _recipe(lines, policy.post_elab_opts)
-    lines.extend(
-        [
-            "",
-            ".PHONY: elab_chk",
-            "elab_chk:",
-            f"\t{_log_check_command(check_rule, log, check_log, 2)}",
-            "",
-            ".PHONY: run",
-            "run: pre_elab_opts elab post_elab_opts elab_chk",
-        ]
-    )
-    return _finish(lines)
+    coverage_enabled = coverage is not None
+    context = {
+        "pre_commands": policy.pre_elab_opts,
+        "elab_options": policy.elab_opts,
+        "tops": policy.tops,
+        "elab_log": _quoted(log),
+        "simv_path": _quoted(mode_dir / "simv"),
+        "coverage_enabled": coverage_enabled,
+        "coverage_options": (
+            _coverage_options(coverage, output_dir=mode_dir)
+            if coverage is not None
+            else ()
+        ),
+        "post_commands": policy.post_elab_opts,
+        "check_command": _log_check_command(
+            check_rule, log, mode_dir / "elab.chk.log", 2
+        ),
+    }
+    return _render_template("elab.mk.j2", context, template_dir=template_dir)
 
 
 def _verbosity_option(value: str | None) -> tuple[str, ...]:
@@ -208,14 +210,14 @@ def render_sim_makefile(
     policy: SimulationPolicy,
     case: ResolvedCase,
     seed: SeedSpec,
-    coverage: CoveragePolicy,
+    coverage: CoveragePolicy | None,
     *,
     mode_dir: Path,
     run_dir: Path,
     check_rule: Path,
+    template_dir: Path | None = None,
 ) -> str:
     sim_log = run_dir / "sim.log"
-    check_log = run_dir / "sim.chk.log"
     sim_options = (
         *policy.sim_opts,
         *_verbosity_option(policy.sim_verb),
@@ -225,47 +227,36 @@ def render_sim_makefile(
         f"+UVM_TESTNAME={case.test_case}",
         f"-l {_quoted(sim_log)}",
     )
-    lines = [
-        ".PHONY: run_verdi",
-        "run_verdi:",
-        f"\tverdi -ssf {_quoted(run_dir / 'wave.fsdb')} "
-        f"-dbdir {_quoted(mode_dir / 'simv.daidir')} &",
-        "",
-        ".PHONY: pre_sim_opts",
-        "pre_sim_opts:",
-    ]
-    _recipe(lines, policy.pre_sim_opts)
-    lines.append("")
-    _variable(lines, "sim_opts", sim_options)
-    lines.append("")
-    for option in _coverage_options(
-        coverage, output_dir=run_dir, case_id=case.case_id
-    ):
-        lines.append(f"cov_opts += {option}")
-    lines.extend(
-        [
-            "",
-            ".PHONY: sim",
-            "sim:",
-            f"\t{_quoted(mode_dir / 'simv')} ${{sim_opts}} ${{cov_opts}}",
-            "",
-            ".PHONY: post_sim_opts",
-            "post_sim_opts:",
-        ]
+    context = {
+        "wave_path": _quoted(run_dir / "wave.fsdb"),
+        "simv_daidir": _quoted(mode_dir / "simv.daidir"),
+        "pre_commands": policy.pre_sim_opts,
+        "sim_options": sim_options,
+        "coverage_enabled": coverage is not None,
+        "coverage_options": (
+            _coverage_options(coverage, output_dir=run_dir, case_id=case.case_id)
+            if coverage is not None
+            else ()
+        ),
+        "simv_path": _quoted(mode_dir / "simv"),
+        "post_commands": policy.post_sim_opts,
+        "check_command": _log_check_command(
+            check_rule, sim_log, run_dir / "sim.chk.log", 3
+        ),
+    }
+    rendered = _render_template("sim.mk.j2", context, template_dir=template_dir)
+    if seed.vcs_option not in rendered:
+        raise ConfigError(
+            f"rendered sim.mk is missing expected seed option {seed.vcs_option!r}"
+        )
+    unexpected_seed = (
+        "+ntb_random_seed=" if seed.automatic else "+ntb_random_seed_automatic"
     )
-    _recipe(lines, policy.post_sim_opts)
-    lines.extend(
-        [
-            "",
-            ".PHONY: sim_chk",
-            "sim_chk:",
-            f"\t{_log_check_command(check_rule, sim_log, check_log, 3)}",
-            "",
-            ".PHONY: run",
-            "run: pre_sim_opts sim post_sim_opts sim_chk",
-        ]
-    )
-    return _finish(lines)
+    if unexpected_seed in rendered:
+        raise ConfigError(
+            f"rendered sim.mk contains conflicting seed option {unexpected_seed!r}"
+        )
+    return rendered
 
 
 def render_sim_do(policy: WaveformPolicy) -> str:
@@ -297,9 +288,12 @@ def validate_rendered_text(name: str, text: str) -> None:
     if name.endswith(".mk"):
         if ".PHONY: run" not in text or "\nrun:" not in text:
             raise ConfigError(f"rendered Makefile {name} has no run target")
-        recipe_lines = [line for line in text.splitlines() if line.startswith("\t")]
-        if not recipe_lines:
+        if not any(line.startswith("\t") for line in text.splitlines()):
             raise ConfigError(f"rendered Makefile {name} has no tabbed recipe")
+    if name.endswith(".com.mk") and "\tvlogan ${com_opts}" not in text:
+        raise ConfigError(f"rendered compile Makefile {name} has no vlogan command")
+    if name == "elab.mk" and "\tvcs ${elab_opts}" not in text:
+        raise ConfigError("rendered elab.mk has no vcs command")
     if name == "sim.mk":
         if "${sim_opts}" not in text or "+ntb_random_seed" not in text:
             raise ConfigError("rendered sim.mk is missing simulation or seed options")

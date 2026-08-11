@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from sim_flow.config_loader import ConfigReference
-from sim_flow.config_model import ResolvedCase, expand_seed_specs
+from sim_flow.config_model import (
+    ResolvedCase,
+    expand_seed_specs,
+    parse_compile_policy,
+    parse_mode,
+)
 from sim_flow.validator import truncated
 
 
@@ -41,7 +47,27 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(result[10], "... omitted 5 item(s) ...")
         self.assertEqual(result[-10:], list(range(15, 25)))
 
+    def test_optional_mode_coverage_and_compile_presence(self) -> None:
+        path = Path("config.toml")
+        mode = parse_mode(
+            "mode",
+            {
+                "test_list": "tests",
+                "com_grp_opts": "build::DEFAULT",
+                "elab_grp_opts": "elab::DEFAULT",
+                "job_grp_opts": "job::DEFAULT",
+            },
+            path,
+        )
+        compile_policy = parse_compile_policy(
+            {"pre_hdl_com_opts": "prepare", "hvl_com_opts": "+HVL"},
+            path,
+            "DEFAULT",
+        )
+        self.assertIsNone(mode.coverage_ref)
+        self.assertFalse(compile_policy.has_hdl_com_opts)
+        self.assertTrue(compile_policy.has_hvl_com_opts)
+
 
 if __name__ == "__main__":
     unittest.main()
-

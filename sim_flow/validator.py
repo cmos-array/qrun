@@ -166,7 +166,7 @@ class FlowValidator:
 
     def _mode_policies(
         self, mode: ResolvedMode, *, summary_path: Path
-    ) -> tuple[CompilePolicy, ElabPolicy, JobPolicy, CoveragePolicy]:
+    ) -> tuple[CompilePolicy, ElabPolicy, JobPolicy, CoveragePolicy | None]:
         compile_policy = self._load_policy(
             "build",
             mode.compile_ref,
@@ -191,14 +191,16 @@ class FlowValidator:
             source_table=mode.name,
             source_field="job_grp_opts",
         )
-        coverage_policy = self._load_policy(
-            "build",
-            mode.coverage_ref,
-            parse_coverage_policy,
-            source_path=summary_path,
-            source_table=mode.name,
-            source_field="cov_grp_opts",
-        )
+        coverage_policy = None
+        if mode.coverage_ref is not None:
+            coverage_policy = self._load_policy(
+                "build",
+                mode.coverage_ref,
+                parse_coverage_policy,
+                source_path=summary_path,
+                source_table=mode.name,
+                source_field="cov_grp_opts",
+            )
         return compile_policy, elab_policy, job_policy, coverage_policy
 
     def _case_policies(
@@ -215,15 +217,21 @@ class FlowValidator:
         waveform, _ = self._load_waveform(case, case_path=case_path)
         return simulation, waveform
 
-    def _check_rule_paths(self) -> tuple[Path, Path, Path]:
-        paths = (
-            self.loader.path("build", "default.com.chk.toml"),
-            self.loader.path("build", "default.elab.chk.toml"),
-            self.loader.path("build", "default.sim.chk.toml"),
+    def _check_rule_paths(
+        self, *, compile_enabled: bool
+    ) -> tuple[Path | None, Path, Path]:
+        compile_path = (
+            self.loader.path("build", "default.com.chk.toml")
+            if compile_enabled
+            else None
         )
-        for path in paths:
+        elab_path = self.loader.path("build", "default.elab.chk.toml")
+        simulation_path = self.loader.path("build", "default.sim.chk.toml")
+        for path in (compile_path, elab_path, simulation_path):
+            if path is None:
+                continue
             self.loader.load(path)
-        return paths
+        return compile_path, elab_path, simulation_path
 
     @staticmethod
     def _validate_work_path(work_path: Path) -> Path:
@@ -275,7 +283,12 @@ class FlowValidator:
         simulation_policy, waveform_policy = self._case_policies(
             case, case_path=test_list_path
         )
-        check_paths = self._check_rule_paths()
+        check_paths = self._check_rule_paths(
+            compile_enabled=(
+                compile_policy.has_hdl_com_opts
+                or compile_policy.has_hvl_com_opts
+            )
+        )
         validated_work_path = self._validate_work_path(work_path)
         seeds = expand_seed_specs(case, request.cli_seed)
 

@@ -27,7 +27,11 @@ sim_flow/
 ├── config_model.py             # dataclass 模型、类型与字段校验
 ├── validator.py                # 依赖图和生成前完整校验
 ├── generator.py                # 输出目录、seed 展开、原子写入
-├── renderers.py                # Makefile、sim.do、csh 文本渲染
+├── renderers.py                # Jinja2 上下文/渲染及 sim.do、csh 渲染
+├── templates/                  # Jinja2 Makefile 模板
+│   ├── com.mk.j2               # HDL/HVL 共用编译模板
+│   ├── elab.mk.j2
+│   └── sim.mk.j2
 └── tests/
     ├── test_cli.py
     ├── test_config_loader.py
@@ -37,7 +41,7 @@ sim_flow/
     └── test_end_to_end.py
 ```
 
-首版不引入 Jinja2、tomlkit 等第三方包。TOML 使用标准库 `tomllib`，模板使用纯函数和固定片段渲染，测试使用 `unittest`。
+TOML 使用标准库 `tomllib`，测试使用 `unittest`。所有 `*.mk` 必须使用 Jinja2 模板生成，不得在 Python 中通过字符串拼接或固定片段组装 Makefile；Jinja2 作为项目运行依赖显式声明并固定兼容版本范围。`sim.do` 和 csh 可继续由专用纯函数渲染。
 
 ## 3. 命令行接口
 
@@ -112,15 +116,15 @@ summary 文件、mode 和每个 test list 的 case 分别计数，不能用一�
 
 ### 5.1 summary list
 
-`$HVL_TOP_PATH/regress/summary_list/<sl>.toml` 中每个顶层表表示一个 summary mode。继承解析后，每个可执行 mode 必须包含：
+`$HVL_TOP_PATH/regress/summary_list/<sl>.toml` 中每个顶层表表示一个 summary mode。继承解析后字段如下：
 
-| 字段 | 类型 | 目标 |
-| --- | --- | --- |
-| `test_list` | 非空字符串 | `regress/test_list/<值>.toml` |
-| `com_grp_opts` | `文件::表` 字符串 | `regress/build/<文件>.toml` 的编译策略表 |
-| `elab_grp_opts` | `文件::表` 字符串 | `regress/build/<文件>.toml` 的 elab 策略表 |
-| `job_grp_opts` | `文件::表` 字符串 | `regress/preparation/<文件>.toml` 的 bsub 策略表 |
-| `cov_grp_opts` | `文件::表` 字符串 | `regress/build/<文件>.toml` 的覆盖率策略表 |
+| 字段 | 类型 | 必填 | 目标 |
+| --- | --- | --- | --- |
+| `test_list` | 非空字符串 | 是 | `regress/test_list/<值>.toml` |
+| `com_grp_opts` | `文件::表` 字符串 | 是 | `regress/build/<文件>.toml` 的编译策略表 |
+| `elab_grp_opts` | `文件::表` 字符串 | 是 | `regress/build/<文件>.toml` 的 elab 策略表 |
+| `job_grp_opts` | `文件::表` 字符串 | 是 | `regress/preparation/<文件>.toml` 的 bsub 策略表 |
+| `cov_grp_opts` | `文件::表` 字符串 | 否 | `regress/build/<文件>.toml` 的覆盖率策略表；缺省时关闭本次覆盖率参数生成 |
 
 `文件::表` 必须恰好拆出两个非空部分。文件部分若没有 `.toml` 后缀则自动补齐。例如 `demo.com::DEFAULT` 映射为 `regress/build/demo.com.toml` 中的 `[DEFAULT]`。
 
@@ -151,6 +155,8 @@ case id 是 TOML 表名和输出目录名，`test_case` 是传给 UVM 的类名�
 - waveform：`dump_opts`
 
 option 字段接受字符串或字符串数组，并在模型层统一规范化为 `tuple[str, ...]`。`top` 接受非空字符串或字符串数组，规范化为 top 列表。`job_opts` 和 `dump_opts` 可使用 TOML 多行字符串，保留行顺序。
+
+compile 策略中的 `hdl_com_opts` 和 `hvl_com_opts` 均允许缺省，且互不依赖。继承解析后未得到 `hdl_com_opts` 时，不生成 `hdl_top_lib.com.mk`；未得到 `hvl_com_opts` 时，不生成 `hvl_top_lib.com.mk`。两个字段均缺省时，两份编译 Makefile 均不生成。对应语言的 pre/post 字段不能单独触发编译 Makefile 生成。
 
 未知字段默认报错并给出“文件、表、字段”三段定位，防止拼写错误被静默忽略。如后续要兼容新字段，应先扩展 schema 和对应 renderer，不能只放开未知字段。
 
@@ -219,11 +225,13 @@ summary_list/<sl>.toml::<sm>
 ├── build/<com file>.toml::<com table>
 ├── build/<elab file>.toml::<elab table>
 ├── preparation/<job file>.toml::<job table>
-├── build/<cov file>.toml::<cov table>
-├── build/default.com.chk.toml
+├── [配置 cov_grp_opts 时] build/<cov file>.toml::<cov table>
+├── [生成任一编译 Makefile 时] build/default.com.chk.toml
 ├── build/default.elab.chk.toml
 └── build/default.sim.chk.toml
 ```
+
+可选引用只在字段存在时加入依赖图并执行引用、继承和语义检查；字段缺省不构成配置错误。`cov_grp_opts` 一旦出现，其引用格式、目标文件、目标表和 coverage schema 仍必须完整通过检查。
 
 检查分为五层：
 
@@ -233,7 +241,7 @@ summary_list/<sl>.toml::<sm>
 4. 语义检查：必填字段、字段类型、值域、未知字段和 `extends` 全部合法。
 5. 输出检查：`WORK_PATH` 存在且是可写目录，计划输出路径位于解析后的 `WORK_PATH` 内，目标文件名不冲突。
 
-“所有涉及文件”指配置字段直接引用的 TOML、三个默认 log-check TOML 和生成模板。`sim_opts` 内的 `-file`、`-P` 等自由格式 VCS 参数不适合由字符串扫描可靠识别，因此不把其中的路径猜测为配置引用；这些路径由 VCS 执行时检查。`${UVM_HOME}` 等占位符保留给 Make/shell 展开，不在 Python 中提前替换。
+“所有涉及文件”指配置字段实际引用的 TOML、当前产物需要的默认 log-check TOML 和全部 Jinja2 Makefile 模板。`sim_opts` 内的 `-file`、`-P` 等自由格式 VCS 参数不适合由字符串扫描可靠识别，因此不把其中的路径猜测为配置引用；这些路径由 VCS 执行时检查。`${UVM_HOME}` 等占位符保留给 Make/shell 展开，不在 Python 中提前替换。
 
 任何失败均须发生在创建本次时间戳目录之前。错误输出到 `stderr`，同时带绝对路径、表名、字段名和原因。
 
@@ -265,11 +273,11 @@ $WORK_PATH/
 └── <summary_list>_<YYYY_MM_DD__HH_MM_SS>/
     └── <summary_mode>/
         ├── elab.mk
-        ├── hvl_top_lib.com.mk
-        ├── hdl_top_lib.com.mk
+        ├── [存在 hvl_com_opts 时] hvl_top_lib.com.mk
+        ├── [存在 hdl_com_opts 时] hdl_top_lib.com.mk
         ├── synopsys_sim.setup
-        ├── hdl_com.csh
-        ├── hvl_com.csh
+        ├── [生成 HDL 编译 Makefile 时] hdl_com.csh
+        ├── [生成 HVL 编译 Makefile 时] hvl_com.csh
         ├── elab.csh
         └── <case_id>_<seed_token>[_<count_token>]/
             ├── sim.mk
@@ -277,7 +285,7 @@ $WORK_PATH/
             └── sim.csh
 ```
 
-第 8 条需求列出的六类文件是必需产物。额外的 `*.csh` 是为了实际消费 `job_grp_opts`，结构对应 `src/mk/demo_sanity/` 中现有的提交脚本。若产品最终只允许六类文件，也可把同一 bsub 命令改为 Makefile 的 `submit` target；两种方式只能选一种，首版建议保留与参考一致的 csh 脚本。
+编译 Makefile 是条件产物，不能为了维持固定文件数量而生成空壳文件；对应的 `hdl_com.csh` 或 `hvl_com.csh` 也随 Makefile 一起省略，避免提交脚本引用不存在的文件。其余 `*.csh` 用于实际消费 `job_grp_opts`，结构对应 `src/mk/demo_sanity/` 中现有的提交脚本。若产品最终不允许额外的 csh 文件，也可把同一 bsub 命令改为 Makefile 的 `submit` target；两种方式只能选一种，首版建议保留与参考一致的 csh 脚本。
 
 目录中的“case 名称”明确使用 `case_id`。目录命名规则为：
 
@@ -315,6 +323,8 @@ $WORK_PATH/demo_2026_08_10__14_27_29/demo_sanity/demo_smoke_test_randseed/
 
 ### 10.1 `hdl_top_lib.com.mk`
 
+仅当继承解析后的 compile 策略包含 `hdl_com_opts` 时，使用 `com.mk.j2` 生成该文件；缺省时不得生成空文件或占位 target。
+
 - `pre_hdl_com_opts` 渲染为前置 phony target，空配置时使用 `@true`
 - `hdl_com_opts` 按“父在前、子在后”逐条渲染为 `com_opts += ...`
 - 固定追加 HDL compile log 和 `-work hdl_top_lib`
@@ -325,7 +335,7 @@ $WORK_PATH/demo_2026_08_10__14_27_29/demo_sanity/demo_smoke_test_randseed/
 
 ### 10.2 `hvl_top_lib.com.mk`
 
-结构与 HDL Makefile 相同，但消费 `pre_hvl_com_opts`、`hvl_com_opts`、`post_hvl_com_opts`，work library 为 `hvl_top_lib`，日志名为 `hvl_top_lib.com.log`。
+仅当继承解析后的 compile 策略包含 `hvl_com_opts` 时，使用同一个 `com.mk.j2` 生成该文件；缺省时不得生成空文件或占位 target。其结构与 HDL Makefile 相同，但消费 `pre_hvl_com_opts`、`hvl_com_opts`、`post_hvl_com_opts`，work library 为 `hvl_top_lib`，日志名为 `hvl_top_lib.com.log`。
 
 ### 10.3 `synopsys_sim.setup`
 
@@ -344,8 +354,8 @@ HVL_TOP_LIB: ./hvl_top_lib
 - 将策略表 `elab_opts` 逐条写入 `elab_opts += ...`
 - 每个 top 写为一条 `elab_opts += -top <top>`
 - 固定添加 `-l <mode_dir>/elab.log` 和 `-o <mode_dir>/simv`
-- 将 `cov_opts`、`cov_hier` 以及 mode 级 coverage log/vdb 路径写入 `cov_opts`
-- 执行 `vcs ${elab_opts} ${cov_opts}`
+- 配置 `cov_grp_opts` 时，将 `cov_opts`、`cov_hier` 以及 mode 级 coverage log/vdb 路径写入 `cov_opts`，并执行 `vcs ${elab_opts} ${cov_opts}`
+- 未配置 `cov_grp_opts` 时，不生成 `cov_opts` 赋值或 coverage log/vdb 参数，并执行 `vcs ${elab_opts}`
 - 使用 `default.elab.chk.toml` 生成 log-check target
 
 ### 10.5 `sim.mk`
@@ -354,8 +364,8 @@ HVL_TOP_LIB: ./hvl_top_lib
 - sim 参数顺序固定为：继承后的策略 `sim_opts`、case `sim_opts`、`-ucli -i <sim.do>`、seed 参数、`+UVM_TESTNAME=<test_case>`、`-l <sim.log>`
 - `count == 1` 时，显式 seed 的参数为 `+ntb_random_seed=<seed>`；CLI 和 case 均无 seed 时使用 `+ntb_random_seed_automatic`
 - `count > 1` 时，每个编号目录的 `sim.mk` 都只使用 `+ntb_random_seed_automatic`，不得出现 CLI 或 TOML 的数字 seed
-- 覆盖率参数来自 summary mode 的 coverage 策略，路径定位在本 case+seed 目录
-- `-cm_test` 使用 case id，保证回归合并时名称稳定
+- 配置 `cov_grp_opts` 时，覆盖率参数来自 summary mode 的 coverage 策略，路径定位在本 case+seed 目录；`-cm_test` 使用 case id，保证回归合并时名称稳定
+- 未配置 `cov_grp_opts` 时，`sim.mk` 不得生成 `cov_opts` 变量、赋值、引用、`-cm_test` 或任何 coverage log/vdb 参数
 - 仿真可执行文件使用 `<mode_dir>/simv`
 - 使用 `default.sim.chk.toml` 生成 log-check target
 - `run_verdi` 中 fsdb 和 simv 路径必须指向本次绝对输出路径
@@ -371,6 +381,8 @@ HVL_TOP_LIB: ./hvl_top_lib
 ## 11. 渲染安全与确定性
 
 - Makefile recipe 必须以真实 tab 开头，不能用空格模拟。
+- `com.mk.j2`、`elab.mk.j2` 和 `sim.mk.j2` 由 Jinja2 `Environment` 加载；启用 `StrictUndefined`，并显式设置换行和末尾换行行为，模板变量缺失必须在写目录前报错。
+- Jinja2 模板只负责展示逻辑；是否生成编译 Makefile、是否启用 coverage 等业务分支由规范化模型和生成计划决定，再以显式布尔值和已规范化参数传入模板。
 - option 数组一项生成一行 `变量 += 值`，保留 TOML 顺序。
 - shell 命令片段属于受信任的项目配置，保持原意，但路径和由 CLI 产生的值必须使用 shell 引号。
 - 所有普通文本使用 UTF-8、LF 和末尾换行。
@@ -453,12 +465,15 @@ case=demo_smoke_test test_case=tc_base seeds=123456 files=10
 12. 展示条目为 0、1、20、21、25 时的首尾截断。
 13. Makefile 中 recipe tab、参数顺序、绝对路径、log-check rule 和末尾换行。
 14. `sim.do` 精确保留 dump 命令顺序。
+15. compile 策略分别包含两种主编译字段、仅 `hdl_com_opts`、仅 `hvl_com_opts`、两者均缺省时，验证只生成对应的编译 Makefile；pre/post 字段不能单独触发生成。
+16. summary mode 缺省 `cov_grp_opts` 时 schema 校验通过，`elab.mk` 和 `sim.mk` 均不出现 `cov_opts`、`-cm_test` 或 coverage 路径；配置该字段时仍按原顺序生成全部覆盖率参数。
+17. Jinja2 使用 `StrictUndefined`，缺失模板变量时在写目录前失败；三个 `*.mk.j2` 的渲染结果继续满足 recipe tab、LF 和末尾换行要求。
 
 ### 13.2 集成测试
 
 1. mock precheck 失败时，验证不加载业务 TOML且 `$WORK_PATH` 无新增目录。
 2. summary 文件不存在、mode 不存在、test list 不存在、case id 不存在。
-3. 五类 `*_grp_opts` 目标文件或表分别缺失。
+3. 四类必填 `*_grp_opts` 的目标文件或表分别缺失，以及已配置的可选 `cov_grp_opts` 目标文件或表缺失。
 4. wav TOML、三个默认 check TOML 分别缺失。
 5. 任何引用文件中存在无关表的坏 `extends` 时也阻止生成。
 6. 使用 `src/config/regress/` 复制出的 demo fixture 运行完整生成。
@@ -467,8 +482,11 @@ case=demo_smoke_test test_case=tc_base seeds=123456 files=10
 9. 删除 demo case 的 seed 后，目录使用 `demo_smoke_test_randseed`，`sim.mk` 使用 `+ntb_random_seed_automatic`。
 10. 将 demo 的 `count` 设为 `3`，同时分别配置 TOML seed 和 CLI `-seed`，验证两者均被忽略，并生成 `demo_smoke_test_randseed_0..2` 三个目录及三份独立 `sim.mk`。
 11. 人为让第二个文件写入失败，验证没有可见的半成品时间戳目录。
-12. 固定时钟与 seed 后，对六类必需产物执行 golden-file 对比。
+12. 固定时钟与 seed 后，分别对完整配置及条件产物组合执行 golden-file 对比。
 13. 三种 `-s` 命令执行前后比较 `$WORK_PATH` 目录快照，验证没有新增目录或文件，且 renderer、generator 未被调用。
+14. 删除 summary mode 的 `cov_grp_opts`，验证生成成功，且 `elab.mk`、`sim.mk` 均无覆盖率变量和参数。
+15. 分别删除 compile 策略的 `hdl_com_opts`、`hvl_com_opts` 和两者，验证对应编译 Makefile 与提交脚本精确省略，其他产物不受影响。
+16. 模板文件缺失、模板语法错误或 `StrictUndefined` 触发时，验证没有可见的半成品时间戳目录。
 
 ### 13.3 CLI 验收
 
@@ -494,7 +512,7 @@ python ./sim_flow/qrun.py -sl demo -sm demo_sanity -ci demo_smoke_test -seed 987
 3. 实现 TOML 缓存加载器和同文件继承解析器。
 4. 实现 summary、case、策略和 waveform 的 dataclass/schema 校验。
 5. 实现依赖图检查、`--show` 分层筛选和 seed 规格展开。
-6. 按参考文件逐个实现 renderer，先做 snapshot/golden 测试。
+6. 引入 Jinja2 依赖，建立 `com.mk.j2`、`elab.mk.j2`、`sim.mk.j2`，实现严格模板环境和规范化上下文，并先做 snapshot/golden 测试。
 7. 实现临时目录写入、原子发布和 csh 可执行位。
 8. 使用 demo 完成端到端验收，检查生成目录中不含硬编码的旧 workspace 路径。
 
@@ -509,6 +527,9 @@ python ./sim_flow/qrun.py -sl demo -sm demo_sanity -ci demo_smoke_test -seed 987
 - 任意 `-s` 调用都只输出终端清单，不产生 Makefile、`sim.do`、csh、时间戳目录或临时文件。
 - `count == 1` 时 CLI seed 的优先级高于 case seed；两者均缺失时生成 `<case_id>_randseed` 并由 VCS 使用自动随机种子。
 - `count > 1` 时忽略所有显式 seed，按 `<case_id>_<seed_token>_<count_token>` 生成目录，其中 `seed_token=randseed`、`count_token=0..count-1`；每个目录包含独立 `sim.mk` 并使用 VCS 自动随机种子。
-- 六类必需文件内容完整，HDL/HVL 编译、elab、仿真、波形、覆盖率和 log check 参数均来自正确配置。
+- `hdl_com_opts`、`hvl_com_opts` 可分别缺省，且只生成已配置语言对应的编译 Makefile 和提交脚本；不得生成空壳编译文件。
+- `cov_grp_opts` 可缺省；缺省时 `elab.mk` 和 `sim.mk` 均不包含 `cov_opts` 或其他覆盖率参数，存在时覆盖率参数来自正确配置。
+- 所有 `*.mk` 均由 Jinja2 模板生成，严格变量检查、recipe tab、UTF-8、LF 和末尾换行可由自动化测试证明。
+- 所有无条件产物及按配置启用的条件产物内容完整，elab、仿真、波形和 log check 参数均来自正确配置。
 - 输出路径位于 `$WORK_PATH/<summary>_<timestamp>/<mode>/`；case 目录包含 case id 和 seed token，`count > 1` 时还包含 count token。
 - 任一失败都不留下可见的半成品运行目录，成功时返回 `0` 并打印完整路径。

@@ -72,7 +72,7 @@ class ResolvedMode:
     compile_ref: ConfigReference
     elab_ref: ConfigReference
     job_ref: ConfigReference
-    coverage_ref: ConfigReference
+    coverage_ref: ConfigReference | None
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,8 @@ class CompilePolicy:
     hvl_com_opts: tuple[str, ...]
     post_hdl_com_opts: tuple[str, ...]
     post_hvl_com_opts: tuple[str, ...]
+    has_hdl_com_opts: bool = True
+    has_hvl_com_opts: bool = True
 
 
 @dataclass(frozen=True)
@@ -150,13 +152,13 @@ class GenerationPlan:
     compile: CompilePolicy
     elab: ElabPolicy
     job: JobPolicy
-    coverage: CoveragePolicy
+    coverage: CoveragePolicy | None
     simulation: SimulationPolicy
     waveform: WaveformPolicy
     seeds: tuple[SeedSpec, ...]
     work_path: Path
     regress_path: Path
-    compile_check: Path
+    compile_check: Path | None
     elab_check: Path
     simulation_check: Path
 
@@ -278,8 +280,12 @@ def parse_mode(name: str, data: Mapping[str, Any], path: Path) -> ResolvedMode:
         job_ref=split_reference(
             data.get("job_grp_opts"), file=path, table=name, field="job_grp_opts"
         ),
-        coverage_ref=split_reference(
-            data.get("cov_grp_opts"), file=path, table=name, field="cov_grp_opts"
+        coverage_ref=(
+            split_reference(
+                data["cov_grp_opts"], file=path, table=name, field="cov_grp_opts"
+            )
+            if "cov_grp_opts" in data
+            else None
         ),
     )
 
@@ -324,6 +330,8 @@ def parse_compile_policy(
         hvl_com_opts=_options(data, "hvl_com_opts", path=path, table=table),
         post_hdl_com_opts=_options(data, "post_hdl_com_opts", path=path, table=table),
         post_hvl_com_opts=_options(data, "post_hvl_com_opts", path=path, table=table),
+        has_hdl_com_opts="hdl_com_opts" in data,
+        has_hvl_com_opts="hvl_com_opts" in data,
     )
 
 

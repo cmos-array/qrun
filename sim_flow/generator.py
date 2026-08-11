@@ -12,7 +12,7 @@ from pathlib import Path
 
 try:
     from .config_model import GenerationPlan, SeedSpec
-    from .errors import OutputError, QrunError
+    from .errors import ConfigError, OutputError, QrunError
     from .renderers import (
         render_compile_makefile,
         render_elab_makefile,
@@ -20,11 +20,12 @@ try:
         render_sim_makefile,
         render_submission_script,
         render_synopsys_setup,
+        validate_makefile_templates,
         validate_rendered_text,
     )
 except ImportError:  # pragma: no cover - direct script imports
     from config_model import GenerationPlan, SeedSpec
-    from errors import OutputError, QrunError
+    from errors import ConfigError, OutputError, QrunError
     from renderers import (
         render_compile_makefile,
         render_elab_makefile,
@@ -32,6 +33,7 @@ except ImportError:  # pragma: no cover - direct script imports
         render_sim_makefile,
         render_submission_script,
         render_synopsys_setup,
+        validate_makefile_templates,
         validate_rendered_text,
     )
 
@@ -76,6 +78,7 @@ def render_generation(
     plan: GenerationPlan, output_root: Path
 ) -> dict[Path, RenderedFile]:
     """Render and validate the full file set without touching the filesystem."""
+    validate_makefile_templates()
     mode_relative = Path(plan.mode.name)
     mode_dir = output_root / mode_relative
     files: dict[Path, RenderedFile] = {}
@@ -83,26 +86,35 @@ def render_generation(
     hdl_makefile = mode_dir / "hdl_top_lib.com.mk"
     hvl_makefile = mode_dir / "hvl_top_lib.com.mk"
     elab_makefile = mode_dir / "elab.mk"
-    _add_file(
-        files,
-        mode_relative / hdl_makefile.name,
-        render_compile_makefile(
-            plan.compile,
-            language="hdl",
-            mode_dir=mode_dir,
-            check_rule=plan.compile_check,
-        ),
+    compile_enabled = (
+        plan.compile.has_hdl_com_opts or plan.compile.has_hvl_com_opts
     )
-    _add_file(
-        files,
-        mode_relative / hvl_makefile.name,
-        render_compile_makefile(
-            plan.compile,
-            language="hvl",
-            mode_dir=mode_dir,
-            check_rule=plan.compile_check,
-        ),
-    )
+    if compile_enabled and plan.compile_check is None:
+        raise ConfigError("compile log-check rule is missing")
+    if plan.compile.has_hdl_com_opts:
+        assert plan.compile_check is not None
+        _add_file(
+            files,
+            mode_relative / hdl_makefile.name,
+            render_compile_makefile(
+                plan.compile,
+                language="hdl",
+                mode_dir=mode_dir,
+                check_rule=plan.compile_check,
+            ),
+        )
+    if plan.compile.has_hvl_com_opts:
+        assert plan.compile_check is not None
+        _add_file(
+            files,
+            mode_relative / hvl_makefile.name,
+            render_compile_makefile(
+                plan.compile,
+                language="hvl",
+                mode_dir=mode_dir,
+                check_rule=plan.compile_check,
+            ),
+        )
     _add_file(
         files,
         mode_relative / elab_makefile.name,
@@ -118,11 +130,13 @@ def render_generation(
         mode_relative / "synopsys_sim.setup",
         render_synopsys_setup(),
     )
-    for script_name, makefile in (
-        ("hdl_com.csh", hdl_makefile),
-        ("hvl_com.csh", hvl_makefile),
-        ("elab.csh", elab_makefile),
-    ):
+    submission_scripts: list[tuple[str, Path]] = []
+    if plan.compile.has_hdl_com_opts:
+        submission_scripts.append(("hdl_com.csh", hdl_makefile))
+    if plan.compile.has_hvl_com_opts:
+        submission_scripts.append(("hvl_com.csh", hvl_makefile))
+    submission_scripts.append(("elab.csh", elab_makefile))
+    for script_name, makefile in submission_scripts:
         _add_file(
             files,
             mode_relative / script_name,
