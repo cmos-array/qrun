@@ -1,0 +1,14 @@
+# supported options
+# ['-pre_elab_opts', '-elab_opts', '-post_elab_opts', '-top']
+[DEFAULT]
+#top='hdl_top hvl_top'
+top = 'harness'
+elab_opts = [
+'-j8 -lca -kdb +vcs+lic+wait -full64' ,
+'-parallelcomp' ,
+'-pcmakeprof' ,
+'${VCS_HOME}/etc/uvm/dpi/uvm_dpi.cc -CFLAGS -DVCS ' ,
+'+plusarg_save' ,
+'-timescale=1ns/1ps' ,
+'-debug_access+all -debug_region=cell+lib+encrypt'
+]

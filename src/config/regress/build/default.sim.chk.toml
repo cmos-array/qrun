@@ -1,0 +1,4 @@
+pass_pattern = ['SIMULATION PASSED', 'UVM_ERROR+\s*:\s*0\s*', 'UVM_FATAL+\s*:\s*0\s*',]
+fail_pattern = ['UVM_ERROR+\s*:\s*[1-9]+', 'UVM_FATAL+\s*:\s*[1-9]+', 'Error']
+pass_pattern_ignore = []
+fail_pattern_ignore = []

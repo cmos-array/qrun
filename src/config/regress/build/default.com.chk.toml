@@ -1,0 +1,4 @@
+pass_pattern = ['']
+fail_pattern = ['Error']
+pass_pattern_ignore = []
+fail_pattern_ignore = ['ERROR']

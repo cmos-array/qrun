@@ -1,0 +1,8 @@
+# native regress when RTL update
+[demo_smoke_test]
+test_case='tc_base'
+wav_opts='demo.fsdb.wav'
+sim_grp_opts='demo.sim::INIT_REG'
+sim_opts=['-assert maxfail=10000 -assert nopostproc']
+count=1
+seed=123456

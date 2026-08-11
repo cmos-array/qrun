@@ -1,0 +1,4 @@
+WORK > DEFAULT
+DEFAULT: ./work
+
+HVL_TOP_LIB: ./hvl_top_lib

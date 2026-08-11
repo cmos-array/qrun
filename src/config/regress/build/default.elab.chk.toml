@@ -1,0 +1,4 @@
+pass_pattern = ['CPU time\s*:\s*(.*)seconds to compile']
+fail_pattern = ['Error', 'ERROR', 'common elaboration failed']
+pass_pattern_ignore = []
+fail_pattern_ignore = ['ERROR', '\-lerrorinf', '(.*)0 error\(s\)(.*)']

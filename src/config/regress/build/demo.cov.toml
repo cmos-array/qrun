@@ -1,0 +1,6 @@
+# supported options
+# ['-cov_opts', '-cov_hier']
+[DEFAULT]
+cov_opts = [
+'-cm line+cond+tgl+fsm+branch+assert'
+]

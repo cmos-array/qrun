@@ -1,0 +1,35 @@
+# supported options
+# ['-pre_hdl_com_opts', '-pre_hvl_com_opts', '-hdl_com_opts', '-hvl_com_opts', '-post_hdl_com_opts', '-post_hvl_com_opts']
+
+[DEFAULT]
+pre_hdl_com_opts = [
+'ls;'
+]
+#hdl_com_opts = [
+#'aaa'
+#]
+hvl_com_opts = [
+'+v2k -Marchive=1024 -ntb_opts uvm-1.2 -sverilog +vcs+lic+wait -licqueue +vpi +libext+.v -lca -kdb -debug_access+all' ,
+'-timescale=1ns/1ps -full64' ,
+'+warn=noTFIPC +warn=noPCTI +warn=noPCTIO +notimingcheck +nospecify -assert enable_diag -assert enable_hier' ,
+'-P ${VERDI_HOME}/share/PLI/VCS/LINUX64/novas.tab ${VERDI_HOME}/share/PLI/VCS/LINUX64/pli.a' ,
+'+incdir+${UVM_HOME} ${UVM_HOME}/uvm_pkg.sv' ,
+'-error=noMPD' ,
+'-file ${HVL_TOP_PATH}/tb/base.f'
+]
+post_hvl_com_opts = [
+'ls;'
+]
+
+[DEFAULT_1]
+extends = 'DEFAULT'
+pre_hvl_com_opts = [
+'pre_hdl_aa1;'
+]
+
+hdl_com_opts = [
+'aaa1'
+]
+hvl_com_opts = [
+'bbb1'
+]

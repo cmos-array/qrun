@@ -1,0 +1,14 @@
+# supported options
+# ['-pre_sim_opts', '-sim_opts', '-post_sim_opts', '-sim_verb']
+[DEFAULT]
+sim_opts = [
+"+DUMP +vcs+lic+wait" ,
+#"+UVM_VERBOSITY=UVM_DEBUG" ,
+"+fsdb+skip_cell_instance=0"
+]
+
+[INIT_REG]
+extends = 'DEFAULT'
+sim_opts = [
+"+vcs+initreg+random"
+]

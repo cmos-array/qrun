@@ -1,0 +1,8 @@
+[DEFAULT]
+job_opts = """
+bsub
+-W 60
+-Is
+-q DV
+-e lsf.err
+"""

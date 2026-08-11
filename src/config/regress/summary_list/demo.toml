@@ -1,0 +1,7 @@
+# native regress when RTL update
+[demo_sanity]
+test_list = 'demo_sanity'
+com_grp_opts = 'demo.com::DEFAULT'
+elab_grp_opts = 'demo.elab::DEFAULT'
+job_grp_opts = 'demo.job::DEFAULT'
+cov_grp_opts = 'demo.cov::DEFAULT'
